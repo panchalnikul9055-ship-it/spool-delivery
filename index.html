@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<script>window.SPOOL_API = "https://script.google.com/macros/s/AKfycbxU2a7WwbFSZxWA0pRmsOrWjvg0jJquWbD0EvOdA05eQY6-iNIVVzJJUQro0VMU5x_RrQ/exec"; window.SPOOL_APP_VERSION = "21";</script>
+<script>window.SPOOL_API = "https://script.google.com/macros/s/AKfycbxU2a7WwbFSZxWA0pRmsOrWjvg0jJquWbD0EvOdA05eQY6-iNIVVzJJUQro0VMU5x_RrQ/exec"; window.SPOOL_APP_VERSION = "22";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 /* NMDC look: black top bar, white strip, sky-blue accent, blue-grey panels */
@@ -151,6 +151,16 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
 #pendingCard h2 .badge { background:var(--bad); color:#fff; border-radius:999px; font-size:13px; min-width:22px; height:22px; display:inline-flex; align-items:center; justify-content:center; padding:0 6px; }
 #pendingCard .trip { margin:8px 0 0; width:100%; }
 @media (prefers-reduced-motion: reduce) { ol.log li.fresh { animation:none; } .spin { animation:none; } }
+
+/* portal drafts */
+.pdban { border:2px solid var(--accent, #30a9e1); }
+.pdban h2 { margin:0 0 4px; }
+.lotall { display:flex; align-items:center; gap:8px; font-weight:700; padding:10px 12px; background:var(--surface, #fff); border:1px solid var(--line); border-radius:10px; margin:8px 0; cursor:pointer; }
+.lotall input, .lotcb input { width:22px; height:22px; }
+.lotcb { display:flex; align-items:center; justify-content:center; cursor:pointer; }
+ol.lotlist li { cursor:pointer; }
+select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
+#lotBox { margin-top:10px; }
 </style>
 </head>
 <body data-dn="">
@@ -183,6 +193,7 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
   <!-- 2. Home -->
   <section id="vHome" hidden>
     <p class="who" style="margin:0">Signed in as <b id="meName"></b> · <button class="linkbtn" id="changeMe" type="button">change</button></p>
+    <div id="portalCard" class="card" hidden></div>
     <div id="pendingCard" class="card" hidden></div>
     <div id="outbox" class="card" hidden></div>
     <div id="installCard" class="card" hidden></div>
@@ -213,6 +224,7 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
 
   <!-- 3. Dispatch header -->
   <section id="vDispatch" hidden>
+    <div id="pdBanner" class="card pdban" hidden></div>
     <div class="card">
       <h2>Delivery details</h2>
       <label class="f">Project No <span class="req">*</span><select id="dProject"></select></label>
@@ -256,6 +268,7 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
   <!-- 5. Scanning (dispatch and receive) -->
   <section id="vScan" hidden>
     <div class="card" id="tripCard"></div>
+    <div id="lotBox" hidden></div>
 
     <div id="scanControls">
     <button class="big" id="liveBtn" type="button">
@@ -723,7 +736,7 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
   function goHome() {
     clearStatus();
     OFF.renderOutbox(); OFF.pill(); OFF.installCard(); OFF.pushCard();
-    loadPending();
+    loadPending(); loadDrafts();
     $("meName").textContent = me.name;
     $("draftCard").hidden = !(draft && draft.items && draft.items.length);
     if (draft && draft.items && draft.items.length) {
@@ -747,7 +760,7 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
       box.appendChild(el("p", { cls: "who", style: "margin:0", text: todo.length === 1 ? "A delivery has been sent to you. Receive it when it arrives." : todo.length + " deliveries have been sent to you. Receive each one when it arrives." }));
       todo.forEach(function (t) {
         var b = el("button", { cls: "card trip", type: "button" }, [
-          el("div", { cls: "t1" }, [el("span", { cls: "dn", text: t.dn }), el("span", { cls: "tag warn", text: t.received ? t.received + "/" + t.count + " received" : t.count + " spools" })]),
+          el("div", { cls: "t1" }, [el("span", { cls: "dn", text: t.dn }), el("span", { cls: "tag warn", text: t.received ? t.received + "/" + t.count + " received" : t.count + (t.lot ? " items" : " spools") })]),
           el("div", { text: t.from + " → " + t.to }),
           el("small", { text: t.purpose + " · from " + t.senderName + " · " + t.dispatchedAt })
         ]);
@@ -832,6 +845,7 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
       $("dRecv2").value = ""; $("dRecv2Other").hidden = true; $("dRecv2Name").value = ""; $("dRecv2Email").value = "";
     }
     filterDispatchLocs();
+    portalLock();
     showRecvMail();
     show("vDispatch");
   }
@@ -875,7 +889,7 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
       if (!list.length) { box.appendChild(el("div", { cls: "empty", text: "No deliveries waiting" + ($("rFilter").value ? " for " + $("rFilter").value : "") + "." })); return; }
       list.forEach(function (t) {
         var b = el("button", { cls: "card trip", type: "button" }, [
-          el("div", { cls: "t1" }, [el("span", { cls: "dn", text: t.dn }), el("span", { cls: "tag warn", text: t.received ? t.received + "/" + t.count + " received" : t.count + " spools" })]),
+          el("div", { cls: "t1" }, [el("span", { cls: "dn", text: t.dn }), el("span", { cls: "tag warn", text: t.received ? t.received + "/" + t.count + " received" : t.count + (t.lot ? " items" : " spools") })]),
           el("div", { text: t.from + " → " + t.to }),
           el("small", { text: t.purpose + " · from " + t.senderName + " · " + t.dispatchedAt })
         ]);
@@ -1030,12 +1044,14 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
       ]);
       log.appendChild(li);
     }
+    portalScanView();
   }
   $("log").addEventListener("click", function (e) {
     var s = e.target.getAttribute && e.target.getAttribute("data-spool"); if (!s) return;
     draft.items = draft.items.filter(function (x) { return x.spool !== s; }); saveDraft(); renderScan(); setStatus("warn", "Removed", s);
   });
   function add(raw) {
+    var pdq = pdFromText(raw); if (pdq) { if (draft && draft.mode === "receive") openDelivery(pdq); else portalOpen(pdq); return false; }   // a portal draft / lot QR
     var parts = String(raw || "").split("|"), spool = parts[0].trim(), log = parts.slice(1).join("|").trim();   // QR may read "SPOOL|LOG NO"
     if (!spool || !draft) return false;
     if (isLocked(spool)) { setStatus("warn", "Already confirmed earlier — locked, not counted again:", spool); return false; }
@@ -1043,6 +1059,7 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
     if (yardMode(draft) && !(draft.project && draft.yard)) { setStatus("bad", draft.mode === "erect" ? "Select the Project No and the Module No first." : "Select the Project No and the Yard first."); return false; }
     var hit = ((cfg && cfg.spools) || []).filter(function (r) { return r[0].toUpperCase() === spool.toUpperCase(); })[0];
     if (hit) spool = hit[0];
+    if (draft.mode === "dispatch" && draft.portal && !portalHas(spool)) { setStatus("bad", "Not on " + draft.portal.pd + " — not added:", spool); return false; }
     var pj = draft.mode === "receive" ? "" : yardMode(draft) ? draft.project : (draft.header && draft.header.project), sp = pj ? spoolProj(spool) : "";
     if (pj && sp && sp !== String(pj).trim()) { setStatus("bad", "Belongs to project " + sp + ", not " + pj + " — not added:", spool); return false; }
     var item = { spool: spool, ts: Date.now() };
@@ -1447,12 +1464,12 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
       call = server("confirmReceipt", { dn: draft.delivery.dn, ref: draft.ref, receivedBy: me.name, receiverEmail: me.email, spools: draft.items, remarks: $("rRemarks").value.trim(), photo: proofData, gps: gps });
     } else {
       var h = draft.header;
-      call = server("createDelivery", { ref: draft.ref, project: h.project, from: h.from, to: h.to, purpose: h.purpose, senderName: me.name, senderEmail: me.email,
+      call = server("createDelivery", { portalDraft: draft.portal ? draft.portal.pd : "", ref: draft.ref, project: h.project, from: h.from, to: h.to, purpose: h.purpose, senderName: me.name, senderEmail: me.email,
         receiverName: h.receiverName, receiverEmail: h.receiverEmail, receiver2Name: h.receiver2Name || "", receiver2Email: h.receiver2Email || "", remarks: h.remarks, truckNo: draft.truckNo || "", driverName: draft.driverName || "", spools: draft.items, photo: proofData, gps: gps });
     }
     call.then(function (res) {
       done();
-      var mode = draft.mode, n = draft.items.length, d = draft.delivery, h = draft.header;
+      var mode = draft.mode, n = draft.items.length, d = draft.delivery, h = draft.header, unitW = ((draft.portal && draft.portal.type === "Lot") || (d && d.lot)) ? " items" : " spools";
       draft = null; saveDraft(); proofData = ""; $("proofBtn").textContent = "Add photo of the spools / trailer"; $("rRemarks").value = "";
       var box = $("doneBox"); box.textContent = "";
       if (res && res.queued) {
@@ -1483,13 +1500,13 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
           box.appendChild(el("p", { text: res.received + " confirmed now · " + res.totalReceived + " of " + res.sent + " in total" +
             (res.balance ? " · " + res.balance + " still pending" : "") + (res.totalExtra ? " · " + res.totalExtra + " not on DN" : "") }));
           if (res.skipped) box.appendChild(el("p", { cls: "who", text: res.skipped + " scanned spool(s) were already confirmed earlier and were ignored." }));
-          if (res.balance) box.appendChild(el("p", { cls: "who", text: "Confirmed spools are now locked. The " + res.balance + " pending spool(s) can be scanned later on this same DN." }));
+          if (res.balance) box.appendChild(el("p", { cls: "who", text: res.lot ? "Confirmed items are now locked. The " + res.balance + " item(s) not ticked stay open on this DN and can be ticked later." : "Confirmed spools are now locked. The " + res.balance + " pending spool(s) can be scanned later on this same DN." }));
 
         }
       } else {
         box.appendChild(el("b", { text: "Dispatched" }));
         box.appendChild(el("p", { cls: "dn", text: res.dn }));
-        box.appendChild(el("p", { text: (res.count || n) + " spools · " + h.from + " → " + h.to }));
+        box.appendChild(el("p", { text: (res.count || n) + unitW + " · " + h.from + " → " + h.to + (res.pd ? " · " + res.pd : "") }));
 
       }
       if (res.duplicate) box.appendChild(el("p", { cls: "who", text: "(This was already sent earlier — no duplicate was created.)" }));
@@ -1553,13 +1570,125 @@ a.sendmail { display:flex; align-items:center; justify-content:center; gap:10px;
   $("draftDiscard").addEventListener("click", function () { if (confirm("Discard the scanned list?")) { draft = null; saveDraft(); goHome(); } });
   $("doneHome").addEventListener("click", goHome);
 
+
+  /* ---------- deliveries started in the Subcontractor Portal (PD-0001 …) ---------- */
+  // Spool drafts: Project / From / To / Purpose locked, every spool still scanned, only spools on the draft accepted.
+  // Lot drafts (tertiary): no item scanning on dispatch; the receiver ticks the items that arrived (Select all).
+  function pdFromText(t) { t = String(t || "").trim(); var m = /(?:^PD\|\s*|[?&]dn=)(PD-\d+)/i.exec(t) || /^(PD-\d+)$/i.exec(t); return m ? m[1].toUpperCase() : ""; }
+  function pdKey(s) { return String(s || "").replace(/\s+/g, "").toUpperCase(); }
+  function portalHas(spool) { var u = pdKey(spool); return draft.portal.items.some(function (i) { return pdKey(i.key) === u; }); }
+  function loadDrafts() {
+    var box = $("portalCard"); if (!box || !me || !me.email) return;
+    server("myDrafts", me.email).then(function (list) {
+      box.textContent = ""; box.hidden = !(list && list.length); if (box.hidden) return;
+      box.appendChild(el("h2", {}, ["Ready to dispatch", el("span", { cls: "badge", text: String(list.length) })]));
+      box.appendChild(el("p", { cls: "who", style: "margin:0", text: "Prepared in the Subcontractor Portal. Tap one to load and send it." }));
+      list.forEach(function (t) {
+        var b = el("button", { cls: "card trip", type: "button" }, [
+          el("div", { cls: "t1" }, [el("span", { cls: "dn", text: t.pd }), el("span", { cls: "tag " + (t.heldByOther ? "bad" : "warn"), text: t.count + (t.type === "Lot" ? " items · lot" : " spools") })]),
+          el("div", { text: t.from + " → " + t.to }),
+          el("small", { text: "Project " + t.project + " · " + t.purpose + (t.heldByOther ? " · being loaded by " + t.heldBy : "") })]);
+        b.addEventListener("click", function () { portalOpen(t.pd, t.heldByOther); });
+        box.appendChild(b);
+      });
+    }).catch(function () { box.hidden = true; });
+  }
+  function portalOpen(pd, take) {
+    if (draft && draft.mode === "dispatch" && draft.portal && draft.portal.pd === pd) { clearStatus(); if (draft.header) { show("vScan"); renderScan(); } else startDispatch(); return; }
+    if (take && !confirm(pd + " is being loaded by someone else. Take it over?")) return;
+    setStatus("warn", "Opening " + pd + "…");
+    server("claimDraft", { pd: pd, name: me.name, email: me.email, take: !!take }).then(function (dr) {
+      if (dr.dn) { openDelivery(dr.dn); return; }   // already dispatched: this is a receipt
+      if (draft && draft.items && draft.items.length && !confirm("You have an unfinished " + (draft.mode === "receive" ? "receipt" : draft.mode) + ". Discard it and open " + dr.pd + "?")) { goHome(); return; }
+      var lot = dr.type === "Lot";
+      draft = { mode: "dispatch", ref: uid(), header: null,
+        portal: { pd: dr.pd, type: dr.type, company: dr.company, project: dr.project, from: dr.from, to: dr.to, purpose: dr.purpose, items: dr.items || [] },
+        items: lot ? (dr.items || []).map(function (i) { return { spool: i.key, ts: Date.now() }; }) : [] };
+      saveDraft(); clearStatus(); startDispatch();
+    }).catch(function (e) { goHome(); setStatus("bad", friendly(e)); });
+  }
+  function portalLock() {
+    var P = draft && draft.mode === "dispatch" && draft.portal, ban = $("pdBanner");
+    ["dProject", "dFrom", "dTo", "dPurpose"].forEach(function (id, k) {
+      var s = $(id);
+      if (P) { var v = [P.project, P.from, P.to, P.purpose][k]; s.textContent = ""; s.appendChild(el("option", { value: v, text: v })); s.value = v; s.disabled = true; }
+      else s.disabled = false;
+    });
+    if (!ban) return;
+    ban.hidden = !P; ban.textContent = "";
+    if (P) {
+      ban.appendChild(el("h2", { text: "From Subcontractor Portal · " + P.pd }));
+      ban.appendChild(el("p", { cls: "who", style: "margin:0", text: (P.company ? P.company + " · " : "") + P.items.length + (P.type === "Lot" ? " items in one lot — no item scanning." : " spools expected.") +
+        " Project, From, To and Purpose are set by the portal and locked." + (P.type === "Lot" ? "" : " Scan every spool to send.") }));
+    }
+  }
+  function portalScanView() {
+    var box = $("lotBox"); if (!box) return;
+    box.textContent = ""; box.hidden = true;
+    var P = draft && draft.mode === "dispatch" && draft.portal, R = draft && draft.mode === "receive" && draft.delivery && draft.delivery.lot;
+    var lotDispatch = !!(P && P.type === "Lot"), head = document.querySelector("#vScan .log-head");
+    if (lotDispatch || R) { $("title").textContent = R ? "Tick items received" : "Lot items"; $("scanControls").hidden = true; $("empty").hidden = true; $("log").hidden = true; if (head) head.hidden = true; }
+    else if (head) head.hidden = false;
+    var qtxt = function (s) { return [s.qty ? s.qty + " pc" + (s.qty == 1 ? "" : "s") : "", s.desc, s.kg ? s.kg + " kg" : ""].filter(Boolean).join(" · "); };
+    if (P && !lotDispatch) {   // spool draft: what is still to be scanned
+      var got = {}; draft.items.forEach(function (i) { got[pdKey(i.spool)] = 1; });
+      var left = P.items.filter(function (i) { return !got[pdKey(i.key)]; });
+      $("count").textContent = draft.items.length + "/" + P.items.length;
+      box.hidden = false;
+      box.appendChild(el("p", { cls: "sub", text: left.length ? "On " + P.pd + " — not scanned yet (" + left.length + ")" : "All " + P.items.length + " spools on " + P.pd + " are scanned." }));
+      if (left.length) {
+        var ol = el("ol", { cls: "log" });
+        left.forEach(function (i, k) { ol.appendChild(el("li", { cls: "pending" }, [el("span", { cls: "idx", text: p2(k + 1) }), el("div", { cls: "spool" }, [el("code", { text: i.key }), i.log ? el("small", { text: "Log No " + i.log }) : null]), el("span", { cls: "tag warn", text: "To scan" })])); });
+        box.appendChild(ol);
+      }
+      return;
+    }
+    if (lotDispatch) {
+      $("count").textContent = String(P.items.length);
+      box.hidden = false;
+      box.appendChild(el("p", { cls: "sub", text: "Lot " + P.pd + " — " + P.items.length + " items, all go on this delivery" }));
+      var ol2 = el("ol", { cls: "log" });
+      P.items.forEach(function (i, k) { ol2.appendChild(el("li", {}, [el("span", { cls: "idx", text: p2(k + 1) }), el("div", { cls: "spool" }, [el("code", { text: i.item }), el("small", { text: qtxt(i) })]), el("span", { text: "" })])); });
+      box.appendChild(ol2);
+      return;
+    }
+    if (R) {   // lot receipt: tick what arrived
+      var d = draft.delivery, done = {}; d.received.forEach(function (s) { done[pdKey(s.spool)] = 1; });
+      var open = d.sent.filter(function (s) { return !done[pdKey(s.spool)]; });
+      var on = {}; draft.items.forEach(function (i) { on[pdKey(i.spool)] = 1; });
+      $("count").textContent = (d.received.length + draft.items.length) + "/" + d.sent.length;
+      box.hidden = false;
+      box.appendChild(el("p", { cls: "sub", text: "Lot " + (d.pd || d.dn) + " — tick each item that has arrived" }));
+      if (open.length) {
+        var all = el("label", { cls: "lotall" }), cbAll = el("input", { type: "checkbox" });
+        cbAll.checked = open.every(function (s) { return on[pdKey(s.spool)]; });
+        all.appendChild(cbAll); all.appendChild(document.createTextNode(" Select all (" + open.length + ")"));
+        cbAll.addEventListener("change", function () { draft.items = cbAll.checked ? open.map(function (s) { return { spool: s.spool, ts: Date.now() }; }) : []; saveDraft(); renderScan(); });
+        box.appendChild(all);
+        var ol3 = el("ol", { cls: "log lotlist" });
+        open.forEach(function (s) {
+          var cb = el("input", { type: "checkbox" }); cb.checked = !!on[pdKey(s.spool)];
+          cb.addEventListener("change", function () {
+            draft.items = draft.items.filter(function (i) { return pdKey(i.spool) !== pdKey(s.spool); });
+            if (cb.checked) draft.items.push({ spool: s.spool, ts: Date.now() });
+            saveDraft(); renderScan();
+          });
+          var li = el("li", { cls: cb.checked ? "" : "pending" }, [el("label", { cls: "lotcb" }, [cb]), el("div", { cls: "spool" }, [el("code", { text: s.item || s.spool }), el("small", { text: qtxt(s) })]), el("span", { text: "" })]);
+          li.addEventListener("click", function (e) { if (e.target !== cb && e.target.tagName !== "LABEL") { cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); } });
+          ol3.appendChild(li);
+        });
+        box.appendChild(ol3);
+      } else box.appendChild(el("p", { cls: "who", text: "All items were confirmed earlier." }));
+    }
+  }
+
   /* ---------- start ---------- */
   OFF.pill(); setTimeout(function () { OFF.sync(); }, 1500);
   setStatus("warn", "Loading…");
   server("getConfig").then(function (c) {
     cfg = c; clearStatus(); fillPeople();
     if (!me) startProfile();
-    else if (OPEN_DN) { var dn = OPEN_DN; OPEN_DN = ""; openDelivery(dn); }
+    else if (OPEN_DN) { var dn = OPEN_DN; OPEN_DN = ""; if (/^PD-\d+$/i.test(dn)) portalOpen(dn.toUpperCase()); else openDelivery(dn); }
     else goHome();
   }).catch(function (e) {
     setStatus("bad", "Couldn't connect. " + friendly(e));
