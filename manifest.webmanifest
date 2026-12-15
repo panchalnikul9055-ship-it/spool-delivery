@@ -1,6 +1,6 @@
 {
-  "name": "Spool Delivery Tracking",
-  "short_name": "Spool Delivery",
+  "name": "Delivery Tracking System",
+  "short_name": "Delivery Tracking",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
