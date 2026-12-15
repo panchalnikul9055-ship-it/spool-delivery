@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Spool Delivery Tracking</title>
+<title>Delivery Tracking System</title>
 <meta name="theme-color" content="#000000">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<script>window.SPOOL_API = "https://script.google.com/macros/s/AKfycbxU2a7WwbFSZxWA0pRmsOrWjvg0jJquWbD0EvOdA05eQY6-iNIVVzJJUQro0VMU5x_RrQ/exec"; window.SPOOL_APP_VERSION = "22";</script>
+<script>window.SPOOL_API = "https://script.google.com/macros/s/AKfycbxU2a7WwbFSZxWA0pRmsOrWjvg0jJquWbD0EvOdA05eQY6-iNIVVzJJUQro0VMU5x_RrQ/exec"; window.SPOOL_APP_VERSION = "23";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 /* NMDC look: black top bar, white strip, sky-blue accent, blue-grey panels */
@@ -164,12 +164,12 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
 </style>
 </head>
 <body data-dn="">
-<div class="brandbar"><span class="app">Spool Delivery Tracking</span></div>
+<div class="brandbar"><span class="app">Delivery Tracking System</span></div>
 <div class="wrap">
   <header class="top">
     <div>
-      <div class="eyebrow" id="eyebrow">Spool delivery tracking</div>
-      <h1 id="title">Spool Delivery Tracking</h1>
+      <div class="eyebrow" id="eyebrow">Delivery tracking system</div>
+      <h1 id="title">Delivery Tracking System</h1>
     </div>
     <div class="count" id="countBox" hidden><b id="count">0</b><span id="countLabel">Scanned</span></div>
   </header>
@@ -700,9 +700,9 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
     if (bar) { $("backBtn").textContent = bar[0]; $("nextBtn").hidden = !bar[1]; if (bar[1]) $("nextBtn").textContent = bar[1]; }
     $("clearConfirm").hidden = true;
     $("countBox").hidden = !(v === "vScan" || v === "vReview");
-    var t = { vProfile: ["Spool delivery tracking", "Welcome"], vHome: ["Home", "Spool Delivery Tracking"], vDispatch: ["Dispatch", "New delivery"],
+    var t = { vProfile: ["Delivery tracking system", "Welcome"], vHome: ["Home", "Delivery Tracking System"], vDispatch: ["Dispatch", "New delivery"],
       vReceiveList: ["Receive", "Receive spools"], vScan: [M === "receive" ? "Receive · " + draft.delivery.dn : ER ? "Update spool erection" : RL ? "Relocate in NMDC yard" : "Dispatch · loading", "Scan spools"],
-      vReview: [M === "receive" ? "Receive · " + draft.delivery.dn : ER ? "Update spool erection" : RL ? "Relocate in NMDC yard" : "Dispatch", M === "receive" || RL ? "Check & submit" : "Check & send"], vDone: ["Spool delivery tracking", "Done"] }[v];
+      vReview: [M === "receive" ? "Receive · " + draft.delivery.dn : ER ? "Update spool erection" : RL ? "Relocate in NMDC yard" : "Dispatch", M === "receive" || RL ? "Check & submit" : "Check & send"], vDone: ["Delivery tracking system", "Done"] }[v];
     $("eyebrow").textContent = t[0]; $("title").textContent = t[1];
     if (v !== "vScan") stopLive();
     window.scrollTo(0, 0);
@@ -1571,7 +1571,7 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
   $("doneHome").addEventListener("click", goHome);
 
 
-  /* ---------- deliveries started in the Subcontractor Portal (PD-0001 …) ---------- */
+  /* ---------- deliveries started in the Yard Subcontractors Management Portal (PD-0001 …) ---------- */
   // Spool drafts: Project / From / To / Purpose locked, every spool still scanned, only spools on the draft accepted.
   // Lot drafts (tertiary): no item scanning on dispatch; the receiver ticks the items that arrived (Select all).
   function pdFromText(t) { t = String(t || "").trim(); var m = /(?:^PD\|\s*|[?&]dn=)(PD-\d+)/i.exec(t) || /^(PD-\d+)$/i.exec(t); return m ? m[1].toUpperCase() : ""; }
@@ -1582,7 +1582,7 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
     server("myDrafts", me.email).then(function (list) {
       box.textContent = ""; box.hidden = !(list && list.length); if (box.hidden) return;
       box.appendChild(el("h2", {}, ["Ready to dispatch", el("span", { cls: "badge", text: String(list.length) })]));
-      box.appendChild(el("p", { cls: "who", style: "margin:0", text: "Prepared in the Subcontractor Portal. Tap one to load and send it." }));
+      box.appendChild(el("p", { cls: "who", style: "margin:0", text: "Prepared in the Yard Subcontractors Management Portal. Tap one to load and send it." }));
       list.forEach(function (t) {
         var b = el("button", { cls: "card trip", type: "button" }, [
           el("div", { cls: "t1" }, [el("span", { cls: "dn", text: t.pd }), el("span", { cls: "tag " + (t.heldByOther ? "bad" : "warn"), text: t.count + (t.type === "Lot" ? " items · lot" : " spools") })]),
@@ -1617,7 +1617,7 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
     if (!ban) return;
     ban.hidden = !P; ban.textContent = "";
     if (P) {
-      ban.appendChild(el("h2", { text: "From Subcontractor Portal · " + P.pd }));
+      ban.appendChild(el("h2", { text: "From Yard Subcontractors Management Portal · " + P.pd }));
       ban.appendChild(el("p", { cls: "who", style: "margin:0", text: (P.company ? P.company + " · " : "") + P.items.length + (P.type === "Lot" ? " items in one lot — no item scanning." : " spools expected.") +
         " Project, From, To and Purpose are set by the portal and locked." + (P.type === "Lot" ? "" : " Scan every spool to send.") }));
     }
