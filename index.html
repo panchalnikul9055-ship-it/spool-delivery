@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<script>window.SPOOL_API = "https://script.google.com/macros/s/AKfycbxU2a7WwbFSZxWA0pRmsOrWjvg0jJquWbD0EvOdA05eQY6-iNIVVzJJUQro0VMU5x_RrQ/exec"; window.SPOOL_APP_VERSION = "23";</script>
+<script>window.SPOOL_API = "https://script.google.com/macros/s/AKfycbxU2a7WwbFSZxWA0pRmsOrWjvg0jJquWbD0EvOdA05eQY6-iNIVVzJJUQro0VMU5x_RrQ/exec"; window.SPOOL_APP_VERSION = "24";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 /* NMDC look: black top bar, white strip, sky-blue accent, blue-grey panels */
@@ -391,6 +391,9 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
     var syncing = false, usedSaved = false;
 
     function netErr(msg) { var e = new Error(msg || "No signal"); e.network = true; return e; }
+    // The register is busy with another crew's save: not a refusal, so the scans stay waiting and go again by themselves
+    var BUSY_RE = /register is busy|lock timeout|another process was holding the lock|\u0645\u0647\u0644\u0629 \u0627\u0644\u062a\u0623\u0645\u064a\u0646/i;
+    function busyErr(msg) { var e = new Error(msg || "The register is busy"); e.busy = true; return e; }
     function post(fn, args, ms) {
       return new Promise(function (resolve, reject) {
         var done = false;
@@ -400,10 +403,10 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
         fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ fn: fn, args: args }), redirect: "follow" })
           .then(function (r) { if (!r.ok) throw netErr("HTTP " + r.status); return r.json(); })
           .then(function (j) {
-            if (j && j.error) { var e = new Error(j.error); e.server = true; finish(reject, e); }
+            if (j && j.error) { var e = (j.busy || BUSY_RE.test(j.error)) ? busyErr(j.error) : new Error(j.error); if (!e.busy) e.server = true; finish(reject, e); }
             else finish(resolve, j ? j.ok : null);
           })
-          .catch(function (e) { finish(reject, e && e.server ? e : netErr(e && e.message)); });
+          .catch(function (e) { finish(reject, e && (e.server || e.busy) ? e : netErr(e && e.message)); });
       });
     }
 
@@ -434,15 +437,15 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
       if (fn === "relocateSpools") return "Relocation · " + (a.yard || "NMDC yard") + (a.project ? " · Project " + a.project : "") + " · " + (a.spools || []).length + " spools";
       return "Receipt " + a.dn + " · " + (a.spools || []).length + " spools";
     }
-    function enqueue(fn, args) {
+    function enqueue(fn, args, busy) {
       var q = queue(), a = args[0] || {};
       if (!q.some(function (i) { return i.id === a.ref; })) {
-        q.push({ id: a.ref, fn: fn, args: args, label: label(fn, a), at: Date.now(), state: "waiting",
+        q.push({ id: a.ref, fn: fn, args: args, label: label(fn, a), at: Date.now(), state: "waiting", busy: !!busy,
           toName: fn === "createDelivery" ? a.receiverName : (draft && draft.delivery ? draft.delivery.senderName : "") });
       }
       if (!saveQueue(q)) throw new Error("This phone's storage is full — the scans could not be saved offline. Move to signal and try again.");
       setTimeout(renderOutbox, 0);
-      return { queued: true, dn: a.dn || "", count: (a.spools || []).length };
+      return { queued: true, busy: !!busy, dn: a.dn || "", count: (a.spools || []).length };
     }
 
     function cachedDelivery(dn) {
@@ -488,8 +491,8 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
       }
       if (fn === "createDelivery" || fn === "confirmReceipt" || fn === "relocateSpools" || fn === "erectSpools") {
         if (navigator.onLine === false) return Promise.resolve(enqueue(fn, args));
-        return post(fn, args, 60000).then(function (r) { refreshBundle().catch(function () {}); return r; })
-          .catch(function (e) { if (e.server) throw e; return enqueue(fn, args); });
+        return post(fn, args, 150000).then(function (r) { refreshBundle().catch(function () {}); return r; })
+          .catch(function (e) { if (e.server) throw e; return enqueue(fn, args, e.busy); });
       }
       return post(fn, args);
     }
@@ -502,12 +505,15 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
       var step = function (k) {
         if (k >= waiting.length) return Promise.resolve();
         var item = waiting[k];
-        return post(item.fn, item.args, 60000).then(function (res) {
-          var q = queue(); q.forEach(function (i) { if (i.id === item.id) { i.state = "sent"; i.result = res; i.sentAt = Date.now(); if (i.args[0]) i.args[0].photo = ""; } });
+        return post(item.fn, item.args, 150000).then(function (res) {
+          var q = queue(); q.forEach(function (i) { if (i.id === item.id) { i.state = "sent"; i.busy = false; i.result = res; i.sentAt = Date.now(); if (i.args[0]) i.args[0].photo = ""; } });
           saveQueue(q); renderOutbox();
           return step(k + 1);
         }).catch(function (e) {
-          if (!e.server) throw e; // still no signal: stop and try later
+          if (!e.server) { // still no signal, or the register is busy: stop and try again in 30 seconds
+            var qb = queue(); qb.forEach(function (i) { if (i.id === item.id) i.busy = !!e.busy; }); saveQueue(qb);
+            throw e;
+          }
           var q = queue(); q.forEach(function (i) { if (i.id === item.id) { i.state = "error"; i.error = e.message; } });
           saveQueue(q); renderOutbox();
           return step(k + 1);
@@ -518,6 +524,10 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
     }
 
     function remove(id) { saveQueue(queue().filter(function (i) { return i.id !== id; })); renderOutbox(); }
+    function resend(id) {
+      var q = queue(); q.forEach(function (i) { if (i.id === id) { i.state = "waiting"; i.error = ""; i.busy = false; } });
+      saveQueue(q); renderOutbox(); sync();
+    }
 
     function renderOutbox() {
       var box = $("outbox"); if (!box) return;
@@ -528,11 +538,12 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
       if (!q.length) return;
       var waiting = q.filter(function (i) { return i.state === "waiting"; }).length;
       box.appendChild(el("h2", { text: "Outbox" }));
-      box.appendChild(el("p", { cls: "who", style: "margin:0 0 8px", text: waiting ? (syncing ? "Sending…" : waiting + " saved on this phone — sent automatically when there is signal.") : "Everything has reached the register." }));
+      var busyN = q.filter(function (i) { return i.state === "waiting" && i.busy; }).length;
+      box.appendChild(el("p", { cls: "who", style: "margin:0 0 8px", text: waiting ? (syncing ? "Sending…" : busyN ? waiting + " saved on this phone. The register was busy with another save, so they are sent again by themselves every 30 seconds." : waiting + " saved on this phone — sent automatically when there is signal.") : "Everything has reached the register." }));
       q.forEach(function (i) {
         var row = el("div", { cls: "obx " + i.state });
         var head = i.state === "sent" ? "✓ Sent" + (i.result && i.result.dn ? " · " + i.result.dn : "") +
-          (i.fn === "relocateSpools" && i.result ? " · " + (i.result.relocated || []).length + " relocated" : "") + (i.fn === "erectSpools" && i.result ? " · " + (i.result.erected || []).length + " erected" : "") : i.state === "error" ? "⚠ Not accepted" : "⏳ Waiting for signal";
+          (i.fn === "relocateSpools" && i.result ? " · " + (i.result.relocated || []).length + " relocated" : "") + (i.fn === "erectSpools" && i.result ? " · " + (i.result.erected || []).length + " erected" : "") : i.state === "error" ? "⚠ Not accepted" : i.busy ? "⏳ Register busy — sending again by itself" : "⏳ Waiting for signal";
         row.appendChild(el("b", { text: head }));
         row.appendChild(el("div", { text: i.label }));
         row.appendChild(el("small", { text: "Saved " + fmt(i.at) + (i.photoDropped ? " · photo not kept (phone storage full)" : "") }));
@@ -545,6 +556,12 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
           var a = el("a", { cls: "btn primary", href: m.href, target: "_blank", rel: "noopener", text: i.mailOpened ? "✉ Send email again" : "✉ Send email" });
           a.addEventListener("click", function () { var q2 = queue(); q2.forEach(function (x) { if (x.id === i.id) x.mailOpened = Date.now(); }); saveQueue(q2); setTimeout(renderOutbox, 400); });
           acts.appendChild(a);
+        }
+        if (i.state === "error" && BUSY_RE.test(i.error || "")) {
+          // Refused only because the register was busy (before this update). Safe to send again unless the crew already scanned these spools again.
+          var again = el("button", { cls: "btn primary", type: "button", text: "Send again" });
+          again.addEventListener("click", function () { if (!confirm("Send this again? Only do this if these spools were NOT scanned and sent again in a new " + (i.fn === "createDelivery" ? "dispatch" : "save") + ", or they will be recorded twice.")) return; resend(i.id); });
+          acts.appendChild(again);
         }
         if (i.state !== "waiting") {
           var rm = el("button", { cls: "btn", type: "button", text: i.state === "sent" ? "Done" : "Remove" });
@@ -673,8 +690,17 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
     if (window.SPOOL_API) return OFF.call(fn, args);
     return new Promise(function (resolve, reject) {
       if (window.google && google.script && google.script.run) {
-        var r = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) { reject(e && e.message ? e : new Error(String(e))); });
-        r[fn].apply(r, args);
+        var tries = 0;
+        var go = function () {
+          var r = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) {
+            var err = e && e.message ? e : new Error(String(e));
+            // Another crew's save is in progress: wait and try again (the save has a unique ref, so a repeat is never recorded twice)
+            if (/register is busy|lock timeout/i.test(err.message) && ++tries <= 8) { setTimeout(go, 15000); return; }
+            reject(err);
+          });
+          r[fn].apply(r, args);
+        };
+        go();
       } else if (window.__mockServer) {
         setTimeout(function () { try { resolve(window.__mockServer[fn].apply(null, args)); } catch (e) { reject(e); } }, 50);
       } else reject(new Error("Not connected to the server."));
@@ -1474,9 +1500,9 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
       var box = $("doneBox"); box.textContent = "";
       if (res && res.queued) {
         box.appendChild(el("b", { text: "Saved on this phone" }));
-        box.appendChild(el("p", { cls: "dn", text: mode === "receive" ? (d && d.dn) : "Waiting for signal" }));
+        box.appendChild(el("p", { cls: "dn", text: mode === "receive" ? (d && d.dn) : res.busy ? "Waiting for the register" : "Waiting for signal" }));
         box.appendChild(el("p", { text: res.count + " spools · " + (mode === "receive" ? "receipt" : mode === "erect" ? "erection update" : mode === "relocate" ? "relocation" : h.from + " → " + h.to) }));
-        box.appendChild(el("p", { cls: "who", text: "No signal right now. It will be sent to the register automatically as soon as this phone has signal — just open the app again. " +
+        box.appendChild(el("p", { cls: "who", text: (res.busy ? "The register is busy with another crew's save. Nothing is lost: it is sent again by itself every 30 seconds while the app is open" : "No signal right now. It will be sent to the register automatically as soon as this phone has signal — just open the app again") + ". " +
           (mode === "relocate" || mode === "erect" ? "The result" : mode === "receive" ? "The Send email button" : "The delivery note number and the Send email button") + " will then appear in the Outbox on the home screen." }));
         renderMail(null); clearStatus(); show("vDone"); return;
       }
