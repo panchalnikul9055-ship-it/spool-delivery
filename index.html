@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<script>window.SPOOL_API = "https://script.google.com/macros/s/AKfycbxU2a7WwbFSZxWA0pRmsOrWjvg0jJquWbD0EvOdA05eQY6-iNIVVzJJUQro0VMU5x_RrQ/exec"; window.SPOOL_APP_VERSION = "24";</script>
+<script>window.SPOOL_API = "https://script.google.com/macros/s/AKfycbxU2a7WwbFSZxWA0pRmsOrWjvg0jJquWbD0EvOdA05eQY6-iNIVVzJJUQro0VMU5x_RrQ/exec"; window.SPOOL_APP_VERSION = "25";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 /* NMDC look: black top bar, white strip, sky-blue accent, blue-grey panels */
@@ -392,7 +392,7 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
 
     function netErr(msg) { var e = new Error(msg || "No signal"); e.network = true; return e; }
     // The register is busy with another crew's save: not a refusal, so the scans stay waiting and go again by themselves
-    var BUSY_RE = /register is busy|lock timeout|another process was holding the lock|\u0645\u0647\u0644\u0629 \u0627\u0644\u062a\u0623\u0645\u064a\u0646/i;
+    var BUSY_RE = /register is busy|lock timeout|another process was holding the lock|too many simultaneous invocations|service spreadsheets[^.]*timed out|try again later|\u0645\u0647\u0644\u0629 \u0627\u0644\u062a\u0623\u0645\u064a\u0646/i;
     function busyErr(msg) { var e = new Error(msg || "The register is busy"); e.busy = true; return e; }
     function post(fn, args, ms) {
       return new Promise(function (resolve, reject) {
@@ -400,7 +400,7 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
         var t = setTimeout(function () { if (!done) { done = true; reject(netErr("Timed out")); } }, ms || 20000);
         var finish = function (f, v) { if (done) return; done = true; clearTimeout(t); f(v); };
         if (navigator.onLine === false) return finish(reject, netErr("Offline"));
-        fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ fn: fn, args: args }), redirect: "follow" })
+        fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ fn: fn, args: args, v: 25 }), redirect: "follow" })
           .then(function (r) { if (!r.ok) throw netErr("HTTP " + r.status); return r.json(); })
           .then(function (j) {
             if (j && j.error) { var e = (j.busy || BUSY_RE.test(j.error)) ? busyErr(j.error) : new Error(j.error); if (!e.busy) e.server = true; finish(reject, e); }
@@ -421,6 +421,9 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
     }
     function bundle() { return load(B_KEY); }
     function saveBundle(b) { if (b) { store(B_KEY, b); if (b.config) store(C_KEY, b.config); } }
+    // v25: the register's Movements / SUMMARY tabs are refreshed by a separate call after a save, so the crew's save answers quickly
+    var kicking = false;
+    function kickRefresh() { if (kicking) return; kicking = true; post("refreshNow", [], 150000).catch(function () {}).then(function () { kicking = false; }); }
     function refreshBundle() { return post("offlineBundle", [], 30000).then(function (b) { saveBundle(b); usedSaved = false; pill(); return b; }); }
 
     function pill() {
@@ -469,7 +472,7 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
 
     function call(fn, args) {
       if (fn === "getConfig") {
-        return post("getConfig", [], 9000).then(function (c) { store(C_KEY, c); usedSaved = false; pill(); refreshBundle().catch(function () {}); return c; })
+        return post("getConfig", [], 20000).then(function (c) { store(C_KEY, c); usedSaved = false; pill(); refreshBundle().catch(function () {}); return c; })
           .catch(function (e) { if (e.server) throw e; var c = load(C_KEY); if (!c) throw new Error("No signal. Open the app once with signal so it can save the lists on this phone."); usedSaved = true; pill(); return c; });
       }
       if (fn === "listInTransit") {
@@ -491,7 +494,7 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
       }
       if (fn === "createDelivery" || fn === "confirmReceipt" || fn === "relocateSpools" || fn === "erectSpools") {
         if (navigator.onLine === false) return Promise.resolve(enqueue(fn, args));
-        return post(fn, args, 150000).then(function (r) { refreshBundle().catch(function () {}); return r; })
+        return post(fn, args, 150000).then(function (r) { kickRefresh(); refreshBundle().catch(function () {}); return r; })
           .catch(function (e) { if (e.server) throw e; return enqueue(fn, args, e.busy); });
       }
       return post(fn, args);
@@ -507,11 +510,12 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
         var item = waiting[k];
         return post(item.fn, item.args, 150000).then(function (res) {
           var q = queue(); q.forEach(function (i) { if (i.id === item.id) { i.state = "sent"; i.busy = false; i.result = res; i.sentAt = Date.now(); if (i.args[0]) i.args[0].photo = ""; } });
-          saveQueue(q); renderOutbox();
+          saveQueue(q); renderOutbox(); kickRefresh();
           return step(k + 1);
         }).catch(function (e) {
-          if (!e.server) { // still no signal, or the register is busy: stop and try again in 30 seconds
+          if (!e.server) { // still no signal, or the register is busy: stop and try again a little later
             var qb = queue(); qb.forEach(function (i) { if (i.id === item.id) i.busy = !!e.busy; }); saveQueue(qb);
+            lastBusy = !!e.busy;
             throw e;
           }
           var q = queue(); q.forEach(function (i) { if (i.id === item.id) { i.state = "error"; i.error = e.message; } });
@@ -678,7 +682,19 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
 
     window.addEventListener("online", function () { pill(); sync(); });
     window.addEventListener("offline", pill);
-    setInterval(function () { if (queue().some(function (i) { return i.state === "waiting"; })) sync(); }, 30000);
+    // Waiting scans are sent again after 20-60 s (a different moment on each phone, so the phones don't all arrive together);
+    // while the register stays busy the wait grows, up to 2 minutes.
+    var lastBusy = false, busyRounds = 0;
+    function nextTry() {
+      busyRounds = lastBusy ? Math.min(busyRounds + 1, 4) : 0;
+      var base = 20000 + Math.random() * 40000, wait = Math.min(120000, base * Math.pow(1.4, busyRounds));
+      setTimeout(function () {
+        lastBusy = false;
+        var go = queue().some(function (i) { return i.state === "waiting"; }) ? sync() : Promise.resolve();
+        Promise.resolve(go).catch(function () {}).then(nextTry);
+      }, wait);
+    }
+    nextTry();
     return { call: call, sync: sync, renderOutbox: renderOutbox, pill: pill, pushCard: pushCard, autoPush: autoPush, installCard: installCard };
   })();
 
@@ -695,7 +711,7 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
           var r = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) {
             var err = e && e.message ? e : new Error(String(e));
             // Another crew's save is in progress: wait and try again (the save has a unique ref, so a repeat is never recorded twice)
-            if (/register is busy|lock timeout/i.test(err.message) && ++tries <= 8) { setTimeout(go, 15000); return; }
+            if (/register is busy|lock timeout|too many simultaneous invocations|timed out|try again later/i.test(err.message) && ++tries <= 8) { setTimeout(go, 10000 + Math.random() * 10000); return; }
             reject(err);
           });
           r[fn].apply(r, args);
