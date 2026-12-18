@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<script>window.SPOOL_API = "https://script.google.com/macros/s/AKfycbxU2a7WwbFSZxWA0pRmsOrWjvg0jJquWbD0EvOdA05eQY6-iNIVVzJJUQro0VMU5x_RrQ/exec"; window.SPOOL_APP_VERSION = "25";</script>
+<script>window.SPOOL_API = "https://script.google.com/macros/s/AKfycbxU2a7WwbFSZxWA0pRmsOrWjvg0jJquWbD0EvOdA05eQY6-iNIVVzJJUQro0VMU5x_RrQ/exec"; window.SPOOL_APP_VERSION = "26";</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 /* NMDC look: black top bar, white strip, sky-blue accent, blue-grey panels */
@@ -394,13 +394,19 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
     // The register is busy with another crew's save: not a refusal, so the scans stay waiting and go again by themselves
     var BUSY_RE = /register is busy|lock timeout|another process was holding the lock|too many simultaneous invocations|service spreadsheets[^.]*timed out|try again later|\u0645\u0647\u0644\u0629 \u0627\u0644\u062a\u0623\u0645\u064a\u0646/i;
     function busyErr(msg) { var e = new Error(msg || "The register is busy"); e.busy = true; return e; }
+    // A save kept on this phone with a wrong sign-in email (underscore after the @) is sent with the corrected one
+    function fixMine(fn, args) {
+      var p = args && args[0], k = fn === "createDelivery" ? "senderEmail" : fn === "confirmReceipt" ? "receiverEmail" : (fn === "relocateSpools" || fn === "erectSpools") ? "email" : "";
+      if (k && p && typeof p === "object" && p[k] && !isEmail(p[k]) && me && isEmail(me.email)) p[k] = me.email;
+      return args;
+    }
     function post(fn, args, ms) {
       return new Promise(function (resolve, reject) {
         var done = false;
         var t = setTimeout(function () { if (!done) { done = true; reject(netErr("Timed out")); } }, ms || 20000);
         var finish = function (f, v) { if (done) return; done = true; clearTimeout(t); f(v); };
         if (navigator.onLine === false) return finish(reject, netErr("Offline"));
-        fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ fn: fn, args: args, v: 25 }), redirect: "follow" })
+        fetch(API, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ fn: fn, args: fixMine(fn, args), v: 26 }), redirect: "follow" })
           .then(function (r) { if (!r.ok) throw netErr("HTTP " + r.status); return r.json(); })
           .then(function (j) {
             if (j && j.error) { var e = (j.busy || BUSY_RE.test(j.error)) ? busyErr(j.error) : new Error(j.error); if (!e.busy) e.server = true; finish(reject, e); }
@@ -561,7 +567,7 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
           a.addEventListener("click", function () { var q2 = queue(); q2.forEach(function (x) { if (x.id === i.id) x.mailOpened = Date.now(); }); saveQueue(q2); setTimeout(renderOutbox, 400); });
           acts.appendChild(a);
         }
-        if (i.state === "error" && BUSY_RE.test(i.error || "")) {
+        if (i.state === "error" && (BUSY_RE.test(i.error || "") || /email.{0,80}is not valid/i.test(i.error || ""))) {
           // Refused only because the register was busy (before this update). Safe to send again unless the crew already scanned these spools again.
           var again = el("button", { cls: "btn primary", type: "button", text: "Send again" });
           again.addEventListener("click", function () { if (!confirm("Send this again? Only do this if these spools were NOT scanned and sent again in a new " + (i.fn === "createDelivery" ? "dispatch" : "save") + ", or they will be recorded twice.")) return; resend(i.id); });
@@ -698,7 +704,15 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
     return { call: call, sync: sync, renderOutbox: renderOutbox, pill: pill, pushCard: pushCard, autoPush: autoPush, installCard: installCard };
   })();
 
-  function isEmail(s) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || "").trim()); }
+  // After the @ only letters, numbers, hyphens and dots (an underscore there, like nmdc_group.com, makes every email to that person fail)
+  function isEmail(s) { return /^[^\s@]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(String(s || "").trim()); }
+  var EMAIL_HELP = "Enter a valid email. After the @ use only letters, numbers, dots and hyphens (for example nmdc-group.com, not nmdc_group.com).";
+  function recordSignIn(force) {   // Users tab keeps the email each person signs in with (once a day, or at sign-in)
+    if (!me || !isEmail(me.email)) return;
+    var k = "sd-signin-day", day = new Date().toDateString() + "|" + me.email;
+    if (!force && localStorage.getItem(k) === day) return;
+    server("signIn", { name: me.name, email: me.email }).then(function () { try { localStorage.setItem(k, day); } catch (e) {} }).catch(function () {});
+  }
 
   // Server calls: google.script.run in Apps Script; window.__mockServer for local testing
   function server(fn) {
@@ -824,8 +838,9 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
   $("pSave").addEventListener("click", function () {
     var n = $("pName").value.trim(), e = $("pEmail").value.trim();
     if (!n) return setStatus("bad", "Enter your name.");
-    if (!isEmail(e)) return setStatus("bad", "Enter a valid email.");
+    if (!isEmail(e)) return setStatus("bad", EMAIL_HELP);
     me = { name: n, email: e }; store(PROFILE_KEY, me);
+    recordSignIn(true);
     OFF.autoPush();
     if (OPEN_DN) { var dn = OPEN_DN; OPEN_DN = ""; openDelivery(dn); } else goHome();
   });
@@ -1729,9 +1744,11 @@ select:disabled { opacity:1; color:inherit; background:var(--bg, #f3f5f6); }
   setStatus("warn", "Loading…");
   server("getConfig").then(function (c) {
     cfg = c; clearStatus(); fillPeople();
-    if (!me) startProfile();
+    if (me && !isEmail(me.email)) { startProfile(); setStatus("bad", "Your email " + me.email + " is not valid. " + EMAIL_HELP.replace(/^Enter a valid email\. /, "") + " Correct it and tap Continue."); }
+    else if (!me) startProfile();
     else if (OPEN_DN) { var dn = OPEN_DN; OPEN_DN = ""; if (/^PD-\d+$/i.test(dn)) portalOpen(dn.toUpperCase()); else openDelivery(dn); }
     else goHome();
+    recordSignIn(false);
   }).catch(function (e) {
     setStatus("bad", "Couldn't connect. " + friendly(e));
     if (draft && draft.items && draft.items.length) { show("vScan"); renderScan(); }
